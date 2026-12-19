@@ -1,0 +1,68 @@
+name: sync-sub
+
+on:
+  schedule:
+    - cron: '0 23 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-sub
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install deps
+        run: pip install --quiet requests cryptography
+
+      - name: Fetch and encrypt subscription
+        id: fetch
+        continue-on-error: true
+        env:
+          PANEL_URL: ${{ secrets.PANEL_URL }}
+          PANEL_EMAIL: ${{ secrets.PANEL_EMAIL }}
+          PANEL_PASSWORD: ${{ secrets.PANEL_PASSWORD }}
+          ENC_PASSWORD: ${{ secrets.ENC_PASSWORD }}
+          PANEL_KIND: ${{ secrets.PANEL_KIND }}
+        run: |
+          rm -f docs/status.json
+          python scripts/fetch_sub.py
+
+      - name: Ensure status file
+        if: always()
+        run: |
+          if [ ! -f docs/status.json ]; then
+            printf '{"ok":false,"message":"脚本异常退出且未写 status.json，详见 Actions 原始日志","run_at":"%s"}\n' \
+              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > docs/status.json
+            echo "已补写 status.json（脚本未落盘）"
+          fi
+
+      - name: Commit result
+        if: always()
+        run: |
+          git config user.name "sub-sync-bot"
+          git config user.email "sub-sync-bot@users.noreply.github.com"
+          git add -A docs
+          if git diff --staged --quiet; then
+            echo "no change"
+          else
+            git commit -m "chore(sync): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push
+          fi
+
+      - name: Propagate failure
+        if: steps.fetch.outcome == 'failure'
+        run: |
+          echo "抓取失败，原因已写入 docs/status.json"
+          exit 1
