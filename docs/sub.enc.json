@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "alg": "AES-GCM",
+  "kdf": "PBKDF2-SHA256",
+  "iter": 210000,
+  "salt": "swBOIh4dEJZD83bpeJKppg==",
+  "iv": "ZoYC8JfBE1h9D5ut",
+  "ct": "PS1FmGq8ap1HBkqz6QkrP9olva1mjvbjwYrj6jbb2rLRm3WCoyHMBrG14XeSWtds0tZrlsLHas0K97GbZ3bLcAEPaNZtOYKYiR3DSYZJW3D/zwj2N4YWnwh8HQH3Ntx4uAeQfcaE0twS0k/tSR6e8utcqOHHB/mQaClYxC4voejIjuUnfsuI6c5t4avzyRB0Z4/5dmVX70uZTgQUiI4K/1Wnquv+I0HlEE6kiyRYp587q1ghgWf/vY7QoRLwRuWkX6gu5KtUUid1LdCtZ+QlNr0J+pgtJxhvGzy5b1wIlg==",
+  "updated": "2026-12-19T22:37:54+08:00",
+  "by": "gfwair-clash-sync"
+}
