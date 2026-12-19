@@ -7,7 +7,10 @@ GFWAirPort → Clash 订阅链接抓取器（GitHub Actions 版）
 敏感信息全部来自环境变量（GitHub Secrets），不落盘、不进日志。
 
 必填环境变量:
-  PANEL_URL        面板地址，如 https://panel.example.com （登录后浏览器地址栏的域名）
+  PANEL_URL        面板地址，如 https://panel.example.com （登录后浏览器地址栏的域名）；
+                   也可写多个（逗号分隔），按顺序依次尝试，第一个成功即停
+  PANEL_MIRRORS    可选，备用镜像地址（逗号分隔）；显式地址全失败时再自动从入口页发现补充
+  PANEL_AUTODISCOVER  可选，1=自动从入口页补候选（默认），0=关闭
   PANEL_EMAIL      登录邮箱
   PANEL_PASSWORD   登录密码
   ENC_PASSWORD     加密口令（前端解密用，自定义强口令）
@@ -420,67 +423,34 @@ def normalize_url(u, keep_path=False):
 
 
 # ---------- 主流程 ----------
-def main():
-    probe_only = "--probe" in sys.argv
-    panel = normalize_url(os.environ.get("PANEL_URL"))
-    email = (os.environ.get("PANEL_EMAIL") or "").strip()
-    pwd = os.environ.get("PANEL_PASSWORD") or ""
-    enc_pwd = os.environ.get("ENC_PASSWORD") or ""
-    kind = (os.environ.get("PANEL_KIND") or "auto").strip().lower()
+def split_env_urls(*names):
+    """把环境变量里的多个地址（逗号/分号/空白分隔）拆成有序、去重的候选列表"""
+    out = []
+    for name in names:
+        raw = os.environ.get(name) or ""
+        for part in re.split(r"[\s,;，；]+", raw):
+            u = normalize_url(part)
+            if u and u not in out:
+                out.append(u)
+    return out
+
+
+def discover_from_entry():
+    """从镜像入口页（默认 ilove.ga）解析候选面板域名；失败返回空列表"""
     entry = normalize_url(os.environ.get("ENTRY_URL") or "https://ilove.ga/", keep_path=True)
-    out_dir = os.environ.get("OUT_DIR") or "docs"
-
-    log(f"=== GFWAirPort 订阅同步 {datetime.now(CST).isoformat(timespec='seconds')} ===")
-
-    if not panel:
-        log("[1] 未配置 PANEL_URL，尝试从入口页发现镜像…")
+    if not entry:
+        return []
+    try:
         hosts = discover_panels(entry)
-        if not hosts:
-            log("!! 无法自动发现面板地址。请在 Secrets 里设置 PANEL_URL（登录后地址栏的域名）")
-            write_status(out_dir, False, "未配置 PANEL_URL 且入口页无可解析域名")
-            return 1
-        panel = normalize_url("https://" + hosts[0])
-        log(f"    暂用候选: {panel}")
+        return [normalize_url("https://" + h) for h in hosts if h]
+    except Exception as e:
+        log(f"  ! 入口页镜像发现失败（忽略）: {type(e).__name__}")
+        return []
 
-    log(f"[2] 目标面板: {panel}")
-    s = new_session()
 
-    detected, evidence = fingerprint(s, panel)
-    log(f"    面板识别: {detected}  证据: {evidence}")
-    if detected == "unknown" and kind == "auto":
-        log("    ! 未识别出面板类型，仍将尝试全部适配器")
-
-    if not email or not pwd:
-        log("!! 缺少 PANEL_EMAIL / PANEL_PASSWORD")
-        write_status(out_dir, False, "缺少登录凭据环境变量")
-        return 1
-
-    if probe_only:
-        log("[3] 诊断模式：尝试登录并检查能否看到订阅页（不写文件）")
-        sub = None
-        for name, fn in (("v2board", try_v2board), ("sspanel", try_sspanel)):
-            if kind != "auto" and kind != name:
-                continue
-            log(f"  → 尝试 {name}")
-            sub = fn(s, panel, email, pwd)
-            if sub:
-                log(f"    命中: {mask_url(sub)}")
-                break
-        if not sub:
-            sub = generic_scan(s, panel, email, pwd)
-            log("  → 通用扫描: " + (mask_url(sub) if sub else "无"))
-        log("=== 诊断结束 ===")
-        return 0 if sub else 2
-
-    if not enc_pwd or len(enc_pwd) < 8:
-        log("!! ENC_PASSWORD 缺失或过短（至少 8 位）")
-        write_status(out_dir, False, "ENC_PASSWORD 缺失或过短")
-        return 1
-
-    log("[3] 登录并抓取订阅链接")
-    sub = None
-    ok_kind = None
-    order = ["v2board", "sspanel"] if kind == "auto" else [kind]
+def try_login_any(s, panel, email, pwd, kind):
+    """按配置的类型依次尝试各适配器，返回 (sub, kind)"""
+    order = [kind] if kind in ("v2board", "sspanel") else ["v2board", "sspanel"]
     for name in order:
         fn = {"v2board": try_v2board, "sspanel": try_sspanel}.get(name)
         if not fn:
@@ -488,19 +458,110 @@ def main():
         log(f"  → {name}")
         sub = fn(s, panel, email, pwd)
         if sub:
-            ok_kind = name
-            break
-    if not sub:
-        log("  → 通用扫描兜底")
-        sub = generic_scan(s, panel, email, pwd)
-        ok_kind = ok_kind or "generic"
+            return sub, name
+    log("  → 通用扫描兜底")
+    sub = generic_scan(s, panel, email, pwd)
+    if sub:
+        return sub, "generic"
+    return None, None
 
-    if not sub or not re.match(r"^https?://", sub):
-        log("!! 未能取到有效的订阅链接")
-        write_status(out_dir, False, f"未取到订阅链接（面板识别={detected}）")
+
+def main():
+    probe_only = "--probe" in sys.argv
+    email = (os.environ.get("PANEL_EMAIL") or "").strip()
+    pwd = os.environ.get("PANEL_PASSWORD") or ""
+    enc_pwd = os.environ.get("ENC_PASSWORD") or ""
+    kind = (os.environ.get("PANEL_KIND") or "auto").strip().lower()
+    out_dir = os.environ.get("OUT_DIR") or "docs"
+
+    log(f"=== GFWAirPort 订阅同步 {datetime.now(CST).isoformat(timespec='seconds')} ===")
+
+    # 候选镜像：PANEL_URL 最先，其次 PANEL_MIRRORS（逗号分隔）；都不可用时再从入口页自动补充
+    cands = split_env_urls("PANEL_URL", "PANEL_MIRRORS")
+    auto_discover = os.environ.get("PANEL_AUTODISCOVER", "1") != "0"
+    if not auto_discover:
+        auto_discover = False
+    discovered = False
+
+    if not cands and not auto_discover:
+        log("!! 未配置 PANEL_URL / PANEL_MIRRORS，且已关闭自动发现")
+        write_status(out_dir, False, "未配置面板地址")
         return 1
 
-    log(f"[4] 成功: {mask_url(sub)}  (适配器={ok_kind})")
+    if not email or not pwd:
+        log("!! 缺少 PANEL_EMAIL / PANEL_PASSWORD")
+        write_status(out_dir, False, "缺少登录凭据环境变量")
+        return 1
+
+    if not probe_only and (not enc_pwd or len(enc_pwd) < 8):
+        log("!! ENC_PASSWORD 缺失或过短（至少 8 位）")
+        write_status(out_dir, False, "ENC_PASSWORD 缺失或过短")
+        return 1
+
+    def show_cands(prefix, items):
+        log(f"{prefix} {len(items)} 个: " + " | ".join(items))
+
+    if cands:
+        show_cands("[1] 候选面板", cands)
+    else:
+        log("[1] 未配置面板地址，尝试从入口页发现镜像…")
+        if auto_discover:
+            discovered = True
+            extra = [u for u in discover_from_entry() if u and u not in cands]
+            if extra:
+                cands.extend(extra)
+                show_cands("  · 入口页候选", extra)
+            else:
+                log("  · 入口页未发现候选域名")
+
+    chosen = s_ok = None
+    sub = ok_kind = detected = None
+    tried = 0
+    idx = 0
+    while idx < len(cands) and tried < 8:
+        panel = cands[idx]
+        idx += 1
+        tried += 1
+        log(f"[2.{tried}] 尝试镜像 {panel}")
+        s = new_session()
+        detected, evidence = fingerprint(s, panel)
+        log(f"    面板识别: {detected}  证据: {evidence}")
+        if detected is None:
+            log("    ✗ 镜像不可达，换下一个")
+        else:
+            if detected == "unknown" and kind == "auto":
+                log("    ! 未识别出面板类型，仍将尝试全部适配器")
+            log("[3] 登录并抓取订阅链接" if not probe_only else "[3] 诊断模式：尝试登录并检查能否看到订阅页（不写文件）")
+            sub, ok_kind = try_login_any(s, panel, email, pwd, kind)
+            if sub:
+                chosen, s_ok = panel, s
+                break
+            log("    ✗ 该镜像未取到订阅，换下一个")
+
+        # 显式候选全部失败后，再尝试从入口页发现的新镜像
+        if idx >= len(cands) and not discovered and auto_discover:
+            discovered = True
+            extra = [u for u in discover_from_entry() if u and u not in cands]
+            if extra:
+                cands.extend(extra)
+                show_cands("  · 入口页补充候选", extra)
+            else:
+                log("  · 入口页未发现新的候选域名")
+
+    if probe_only:
+        if sub:
+            log("=== 诊断结束（可用） ===")
+            return 0
+        log("=== 诊断结束（全部失败） ===")
+        return 2
+
+    if not sub or not chosen or not re.match(r"^https?://", sub or ""):
+        log(f"!! 所有候选镜像均未能取到有效订阅链接（共尝试 {tried} 个）")
+        write_status(out_dir, False, f"未取到订阅链接（尝试 {tried} 个镜像均失败）")
+        return 1
+
+    panel, s = chosen, s_ok
+    log(f"[4] 成功: {mask_url(sub)}  (适配器={ok_kind}，镜像={panel})")
 
     # [4.5] 抓订阅正文（Clash YAML）：本机网络访问不了机场域名，改由 Actions 在境外代抓一份，
     #       加密后写入 docs/sub.full.enc.json；本机中继解密后直接喂给 Clash，不再依赖机场域名可达
@@ -534,7 +595,7 @@ def main():
             json.dump(full_blob, f, ensure_ascii=False, indent=2)
         log(f"[6] 已写入 {out_dir}/sub.full.enc.json（正文 {len(yaml_text)} 字符，AES-256-GCM 加密）")
 
-    write_status(out_dir, True, f"抓取成功（{ok_kind}）", blob["updated"])
+    write_status(out_dir, True, f"抓取成功（{ok_kind}，镜像={panel}）", blob["updated"])
     return 0
 
 
