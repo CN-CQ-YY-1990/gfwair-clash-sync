@@ -31,6 +31,7 @@ jobs:
         continue-on-error: true
         env:
           PANEL_URL: ${{ secrets.PANEL_URL }}
+          PANEL_MIRRORS: ${{ secrets.PANEL_MIRRORS }}
           PANEL_EMAIL: ${{ secrets.PANEL_EMAIL }}
           PANEL_PASSWORD: ${{ secrets.PANEL_PASSWORD }}
           ENC_PASSWORD: ${{ secrets.ENC_PASSWORD }}
