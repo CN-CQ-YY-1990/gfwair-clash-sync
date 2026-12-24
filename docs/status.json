@@ -1,8 +1,8 @@
 {
   "ok": true,
   "message": "抓取成功（v2board，镜像=https://xn--mest5a943ag8x.com）",
-  "updated": "2026-12-24T07:27:18+08:00",
-  "run_at": "2026-12-24T07:27:18+08:00",
+  "updated": "2026-12-25T07:29:22+08:00",
+  "run_at": "2026-12-25T07:29:22+08:00",
   "log": [
     "[3] 登录并抓取订阅链接",
     "  → v2board",
@@ -13,8 +13,8 @@
     "    拼接探测 token → HTTP 200 ✓ 是订阅内容",
     "  [3a] 命中，无需再走接口鉴权",
     "[4] 成功: https://xn--mest...bb4b5a  (适配器=v2board，镜像=https://xn--mest5a943ag8x.com)",
-    "[4.5] 订阅正文已抓到: 13138 字符",
-    "[5] 已写入 docs/sub.enc.json（AES-256-GCM 加密，updated=2026-12-24T07:27:18+08:00）",
-    "[6] 已写入 docs/sub.full.enc.json（正文 13138 字符，AES-256-GCM 加密）"
+    "[4.5] 订阅正文已抓到: 13168 字符",
+    "[5] 已写入 docs/sub.enc.json（AES-256-GCM 加密，updated=2026-12-25T07:29:22+08:00）",
+    "[6] 已写入 docs/sub.full.enc.json（正文 13168 字符，AES-256-GCM 加密）"
   ]
 }
